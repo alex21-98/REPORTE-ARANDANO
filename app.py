@@ -21,7 +21,7 @@ from ppt_builder import generar_reporte_ppt
 # ==========================================
 st.set_page_config(page_title="Reporte MP-Calidad", layout="wide", page_icon="📊")
 st.title("📊🖥️ Generador de Reportes de MP-Calidad Gerencial")
-st.markdown("Sistema de Visualización de Defectos - Alex Pizarro Mendoza *(v1.2)*")
+st.markdown("Sistema de Visualización de Defectos - Alex Pizarro Mendoza *(v1.3)*")
 
 if "reporte_generado" not in st.session_state:
     st.session_state["reporte_generado"] = False
@@ -52,6 +52,11 @@ def _construir_clave_cache(
     tolerancias_defectos,
     titulo_personalizado,
     plantilla_hash,
+    modo_seleccion,
+    top_n_defectos,
+    umbral_min_pct,
+    alerta_temprana_pct,
+    evaluar_por_lote_tol,
 ):
     payload = "|".join([
         file_hash,
@@ -66,6 +71,11 @@ def _construir_clave_cache(
         str(sorted(tolerancias_defectos.items())),
         str(titulo_personalizado),
         plantilla_hash,
+        str(modo_seleccion),
+        str(top_n_defectos),
+        str(umbral_min_pct),
+        str(alerta_temprana_pct),
+        str(evaluar_por_lote_tol),
     ])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -132,7 +142,6 @@ if uploaded_file is not None:
         st.error(f"❌ {error_carga}")
         st.stop()
 
-    # Validación de carga no intrusiva
     hay_advertencias = any(
         a["Estado"] in ("Error", "Incompleta") or a["Descartadas"] > 0 for a in auditoria
     )
@@ -201,13 +210,81 @@ if uploaded_file is not None:
         for key, df_raw in dfs_extra_raw.items()
     }
 
-    defectos_sel = st.multiselect(
-        "Defectos / Métricas a graficar",
-        options=lista_defectos + cols_met,
-        format_func=lambda x: f"📊 {x}" if x in lista_defectos else f"📐 {x}",
-        help="📊 = porcentaje. 📐 = métrica absoluta.",
+    # --- SELECCIÓN DE DEFECTOS Y MODO AUTOMÁTICO / MANUAL ---
+    st.divider()
+    st.subheader("🎯 3. Defectos, Métricas y Modo de Selección")
+
+    modo_ui = st.radio(
+        "Modo de selección de diapositivas por variedad:",
+        ["Automático por variedad (relevantes y alertas)", "Manual (graficar todo lo seleccionado)"],
+        horizontal=True,
         on_change=limpiar_estado,
     )
+    modo_seleccion = "Automático" if modo_ui.startswith("Automático") else "Manual"
+
+    col_sel_btn1, col_sel_btn2 = st.columns([4, 1])
+    with col_sel_btn2:
+        st.write("")
+        usar_todos_defectos = st.checkbox(
+            "Evaluar todos los defectos (%)",
+            value=(modo_seleccion == "Automático"),
+            help="En modo automático permite evaluar todo el catálogo de defectos para que el sistema elija solo los relevantes por variedad.",
+            on_change=limpiar_estado,
+        )
+
+    default_sel = lista_defectos if usar_todos_defectos else []
+    with col_sel_btn1:
+        defectos_sel = st.multiselect(
+            "Defectos / Métricas a evaluar o graficar",
+            options=lista_defectos + cols_met,
+            default=default_sel,
+            format_func=lambda x: f"📊 {x}" if x in lista_defectos else f"📐 {x}",
+            help="📊 = defecto (%). 📐 = métrica de laboratorio (siempre se grafica si está seleccionada).",
+            on_change=limpiar_estado,
+        )
+
+    top_n_defectos = 4
+    umbral_min_pct = 0.0
+    alerta_temprana_pct = 80
+    evaluar_por_lote_tol = True
+
+    if modo_seleccion == "Automático":
+        col_a1, col_a2, col_a3 = st.columns(3)
+        with col_a1:
+            top_n_defectos = st.number_input(
+                "Top defectos por variedad",
+                min_value=1,
+                max_value=15,
+                value=4,
+                step=1,
+                help="Número máximo de defectos principales a graficar por variedad (las alertas de tolerancia se incluyen siempre).",
+                on_change=limpiar_estado,
+            )
+        with col_a2:
+            umbral_min_pct = st.number_input(
+                "Descartar si máximo es menor a (%)",
+                min_value=0.0,
+                max_value=10.0,
+                value=0.0,
+                step=0.1,
+                help="Con 0.0 se omiten defectos en 0%. Sube a 0.5 para descartar incidencias mínimas sin alerta.",
+                on_change=limpiar_estado,
+            )
+        with col_a3:
+            alerta_temprana_pct = st.slider(
+                "Alerta preventiva (% de tolerancia)",
+                min_value=50,
+                max_value=100,
+                value=80,
+                step=5,
+                help="Marca en ámbar e incluye en el PPTX defectos que alcancen este % de su tolerancia (100% = solo si la superan).",
+                on_change=limpiar_estado,
+            )
+        evaluar_por_lote_tol = st.checkbox(
+            "Incluir obligatoriamente si al menos un lote/fundo individual supera la tolerancia (aunque el promedio general esté debajo)",
+            value=True,
+            on_change=limpiar_estado,
+        )
 
     st.divider()
     st.subheader("📈 4. Configuración Visual")
@@ -272,13 +349,18 @@ if uploaded_file is not None:
                 tolerancias_defectos,
                 titulo_personalizado,
                 plantilla_hash,
+                modo_seleccion,
+                top_n_defectos,
+                umbral_min_pct,
+                alerta_temprana_pct,
+                evaluar_por_lote_tol,
             )
 
             cache_store = st.session_state["cache_reportes"]
             t0 = time.perf_counter()
 
             if cache_key in cache_store:
-                pptx_bytes, num_slides, imagenes_generadas = cache_store[cache_key]
+                pptx_bytes, num_slides, imagenes_generadas, auditoria_defectos = cache_store[cache_key]
                 cache_store.move_to_end(cache_key)
                 duracion = time.perf_counter() - t0
             else:
@@ -288,7 +370,7 @@ if uploaded_file is not None:
                     barra.progress(pct, text=msg)
 
                 try:
-                    pptx_bytes, num_slides, imagenes_generadas = generar_reporte_ppt(
+                    pptx_bytes, num_slides, imagenes_generadas, auditoria_defectos = generar_reporte_ppt(
                         df_plot=df_plot,
                         dfs_extra=dfs_extra_filtrados,
                         variedades_sel=variedades_sel,
@@ -300,13 +382,22 @@ if uploaded_file is not None:
                         columnas_pct=lista_defectos,
                         dpi=DPI_FIJO,
                         freq=freq_elegida,
+                        modo_seleccion=modo_seleccion,
+                        top_n_defectos=int(top_n_defectos),
+                        umbral_min_pct=float(umbral_min_pct),
+                        alerta_temprana_pct=int(alerta_temprana_pct),
+                        evaluar_por_lote_tol=evaluar_por_lote_tol,
                         progress_callback=_actualizar_progreso,
                     )
                     duracion = time.perf_counter() - t0
                     barra.empty()
 
-                    # Caché LRU ligero en sesión (máximo 2 reportes para cuidar RAM)
-                    cache_store[cache_key] = (pptx_bytes, num_slides, imagenes_generadas)
+                    cache_store[cache_key] = (
+                        pptx_bytes,
+                        num_slides,
+                        imagenes_generadas,
+                        auditoria_defectos,
+                    )
                     while len(cache_store) > 2:
                         cache_store.popitem(last=False)
                 except Exception as e:
@@ -318,6 +409,7 @@ if uploaded_file is not None:
             st.session_state["pptx_bytes"] = pptx_bytes
             st.session_state["num_slides"] = num_slides
             st.session_state["imagenes_generadas"] = imagenes_generadas
+            st.session_state["auditoria_defectos"] = auditoria_defectos
             st.session_state["duracion_seg"] = duracion
 
     if st.session_state.get("reporte_generado", False):
@@ -335,12 +427,22 @@ if uploaded_file is not None:
             use_container_width=True,
         )
 
+        # Bitácora transparente de defectos graficados vs. omitidos por variedad
+        aud_def = st.session_state.get("auditoria_defectos", [])
+        if aud_def:
+            n_graf = sum(1 for r in aud_def if "Graficado" in r["Estado"])
+            n_omit = sum(1 for r in aud_def if "Omitido" in r["Estado"])
+            with st.expander(
+                f"🔍 Auditoría de defectos por variedad ({n_graf} graficados | {n_omit} omitidos)",
+                expanded=(modo_seleccion == "Automático"),
+            ):
+                st.dataframe(pd.DataFrame(aud_def), use_container_width=True, hide_index=True)
+
         imagenes = st.session_state.get("imagenes_generadas", [])
         if imagenes:
             st.divider()
             st.subheader("👀 Vista Previa de Gráficos")
 
-            # Agrupar imágenes por variedad respetando orden seleccionado
             por_variedad = OrderedDict()
             for item in imagenes:
                 por_variedad.setdefault(item["variedad"], []).append(item)
