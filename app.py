@@ -12,6 +12,8 @@ from config import (
     HOJA_DEFECTOS,
     ORDEN_VARIEDADES,
     PLANTILLA_GITHUB,
+    PRIORIDAD_CATEGORIA,
+    obtener_regla_defecto,
 )
 from data_loader import cargar_datos_multiformato, filtrar_raw
 from ppt_builder import generar_reporte_ppt
@@ -21,12 +23,12 @@ from ppt_builder import generar_reporte_ppt
 # ==========================================
 st.set_page_config(page_title="Reporte MP-Calidad", layout="wide", page_icon="📊")
 st.title("📊🖥️ Generador de Reportes de MP-Calidad Gerencial")
-st.markdown("Sistema de Visualización de Defectos - Alex Pizarro Mendoza *(v1.3)*")
+st.markdown("Sistema de Visualización de Defectos - Alex Pizarro Mendoza *(v1.4)*")
 
 if "reporte_generado" not in st.session_state:
     st.session_state["reporte_generado"] = False
-if "cache_reportes" not in st.session_state:
-    st.session_state["cache_reportes"] = OrderedDict()
+if "cache_reportes_v14" not in st.session_state:
+    st.session_state["cache_reportes_v14"] = OrderedDict()
 
 
 def limpiar_estado():
@@ -49,7 +51,7 @@ def _construir_clave_cache(
     lotes_sel,
     defectos_sel,
     col_agrupacion,
-    tolerancias_defectos,
+    reglas_defectos,
     titulo_personalizado,
     plantilla_hash,
     modo_seleccion,
@@ -58,6 +60,10 @@ def _construir_clave_cache(
     alerta_temprana_pct,
     evaluar_por_lote_tol,
 ):
+    reglas_serial = [
+        (k, v["categoria"], v["tipo"], float(v["tolerancia"]), bool(v["critico"]))
+        for k, v in sorted(reglas_defectos.items())
+    ]
     payload = "|".join([
         file_hash,
         str(freq),
@@ -68,7 +74,7 @@ def _construir_clave_cache(
         ",".join(lotes_sel),
         ",".join(defectos_sel),
         str(col_agrupacion),
-        str(sorted(tolerancias_defectos.items())),
+        str(reglas_serial),
         str(titulo_personalizado),
         plantilla_hash,
         str(modo_seleccion),
@@ -78,6 +84,36 @@ def _construir_clave_cache(
         str(evaluar_por_lote_tol),
     ])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _construir_resumen_correo(radar_analista, titulo_personalizado):
+    """Genera un bloque ejecutivo corto listo para copiar al correo para gerencia."""
+    activas = [r for r in radar_analista if r["_sev"] in (1, 2)]
+    if not activas:
+        return (
+            f"Reporte MP-Calidad ({titulo_personalizado}): "
+            "No se registran lotes con defectos críticos activos ni fuera de tolerancia en el último periodo."
+        )
+
+    lineas = [f"ALERTAS DE CALIDAD MP — {str(titulo_personalizado).upper()}", ""]
+    por_var = OrderedDict()
+    for r in activas:
+        por_var.setdefault(r["Variedad"], []).append(r)
+
+    for var, items in por_var.items():
+        lineas.append(f"• {var}:")
+        for it in items[:8]:
+            col_act = f"Actual ({it['_periodo_actual']})"
+            lineas.append(
+                f"  - [{it['Categoría']}] {it['Defecto']} | {it['Lote']}: "
+                f"{it[col_act]} (Tol.: {it['Tolerancia']} | S-1: {it['S-1']} | "
+                f"Prom. Fundo: {it['Prom. Fundo']}) — {it['Estado']}"
+            )
+        if len(items) > 8:
+            lineas.append(f"  - ... y {len(items) - 8} alerta(s) adicional(es) en el radar.")
+        lineas.append("")
+
+    return "\n".join(lineas).strip()
 
 
 # ==========================================
@@ -228,7 +264,7 @@ if uploaded_file is not None:
         usar_todos_defectos = st.checkbox(
             "Evaluar todos los defectos (%)",
             value=(modo_seleccion == "Automático"),
-            help="En modo automático permite evaluar todo el catálogo de defectos para que el sistema elija solo los relevantes por variedad.",
+            help="En modo automático evalúa todo el catálogo y genera solo alertas, críticos recientes y Top N por variedad.",
             on_change=limpiar_estado,
         )
 
@@ -257,7 +293,7 @@ if uploaded_file is not None:
                 max_value=15,
                 value=4,
                 step=1,
-                help="Número máximo de defectos principales a graficar por variedad (las alertas de tolerancia se incluyen siempre).",
+                help="Cupo de defectos estándar por variedad. Los defectos críticos (Hongo, Pudrición, Telarañas) entran aparte.",
                 on_change=limpiar_estado,
             )
         with col_a2:
@@ -267,7 +303,7 @@ if uploaded_file is not None:
                 max_value=10.0,
                 value=0.0,
                 step=0.1,
-                help="Con 0.0 se omiten defectos en 0%. Sube a 0.5 para descartar incidencias mínimas sin alerta.",
+                help="Con 0.0 omite solo 0%. Los defectos críticos/Ausencia nunca se descartan por este umbral.",
                 on_change=limpiar_estado,
             )
         with col_a3:
@@ -277,11 +313,11 @@ if uploaded_file is not None:
                 max_value=100,
                 value=80,
                 step=5,
-                help="Marca en ámbar e incluye en el PPTX defectos que alcancen este % de su tolerancia (100% = solo si la superan).",
+                help="Marca en ámbar e incluye en el PPTX defectos que alcancen este % de su tolerancia.",
                 on_change=limpiar_estado,
             )
         evaluar_por_lote_tol = st.checkbox(
-            "Incluir obligatoriamente si al menos un lote/fundo individual supera la tolerancia (aunque el promedio general esté debajo)",
+            "Incluir obligatoriamente si al menos un lote individual supera la tolerancia (evita ocultamiento en promedio por fundo)",
             value=True,
             on_change=limpiar_estado,
         )
@@ -290,34 +326,106 @@ if uploaded_file is not None:
     st.subheader("📈 4. Configuración Visual")
     col_visual1, col_visual2 = st.columns(2)
     with col_visual1:
-        col_agrupacion = (
-            "Etiqueta_Lote"
-            if st.radio("Agrupar líneas por:", ["Por Lote", "Por Fundo"], horizontal=True, on_change=limpiar_estado)
-            == "Por Lote"
-            else "Fundo"
+        agrup_ui = st.radio(
+            "Agrupar líneas por:",
+            ["Por Fundo", "Por Lote"],
+            horizontal=True,
+            help="En 'Por Fundo', el gráfico se muestra con una tabla lateral de los Top 5 lotes afectados.",
+            on_change=limpiar_estado,
         )
+        col_agrupacion = "Fundo" if agrup_ui == "Por Fundo" else "Etiqueta_Lote"
     with col_visual2:
         titulo_personalizado = st.text_input("Contexto del reporte:", value="SEMANA XX", on_change=limpiar_estado)
 
-    tolerancias_defectos = {}
+    # --- 5. TABLA EDITABLE DE TOLERANCIAS PRECARGADAS ---
+    reglas_defectos = {}
     defectos_con_tol = [d for d in defectos_sel if d in lista_defectos]
     if defectos_con_tol:
         st.divider()
-        st.subheader("📏 5. Tolerancias (%)")
-        cols_tol = st.columns(min(len(defectos_con_tol), 4))
-        for i, defecto in enumerate(defectos_con_tol):
-            with cols_tol[i % 4]:
-                tol_val = st.number_input(
-                    f"{defecto}",
+        st.subheader("📏 5. Tolerancias y Reglas Precargadas (Editables)")
+        st.caption(
+            "Los límites oficiales vienen precargados automáticamente. "
+            "Haz doble clic en cualquier celda para modificar una tolerancia o activar/desactivar Crítico (memoria 3 semanas). "
+            "Si escribes un valor > 0 en una fila 'Sin tol.', se aplica automáticamente como 'Máx. %'."
+        )
+
+        filas_reglas = []
+        for d in defectos_con_tol:
+            r = obtener_regla_defecto(d)
+            filas_reglas.append({
+                "Defecto": d,
+                "Categoría": r["categoria"],
+                "Tipo": r["tipo"],
+                "Tolerancia (%)": r["tolerancia"],
+                "Crítico (3 sem.)": r["critico"],
+            })
+
+        df_reglas_init = pd.DataFrame(filas_reglas)
+        df_reglas_init["_ord"] = df_reglas_init["Categoría"].map(
+            lambda c: PRIORIDAD_CATEGORIA.get(c, 9)
+        )
+        df_reglas_init = (
+            df_reglas_init.sort_values(by=["_ord", "Defecto"])
+            .drop(columns=["_ord"])
+            .reset_index(drop=True)
+        )
+
+        editor_key = "editor_reglas_" + hashlib.md5(
+            "|".join(sorted(defectos_con_tol)).encode("utf-8")
+        ).hexdigest()[:10]
+
+        df_reglas_edit = st.data_editor(
+            df_reglas_init,
+            key=editor_key,
+            use_container_width=True,
+            hide_index=True,
+            num_rows="fixed",
+            on_change=limpiar_estado,
+            column_config={
+                "Defecto": st.column_config.TextColumn("Defecto", disabled=True),
+                "Categoría": st.column_config.SelectboxColumn(
+                    "Categoría",
+                    options=["Inocuidad", "Condición", "Plagas", "Calidad", "Otros"],
+                    required=True,
+                ),
+                "Tipo": st.column_config.SelectboxColumn(
+                    "Tipo",
+                    options=["Máx. %", "Ausencia", "Sin tol."],
+                    required=True,
+                ),
+                "Tolerancia (%)": st.column_config.NumberColumn(
+                    "Tolerancia (%)",
                     min_value=0.0,
                     max_value=100.0,
-                    value=0.0,
                     step=0.5,
-                    key=f"tol_{defecto}",
-                    on_change=limpiar_estado,
-                )
-                if tol_val > 0:
-                    tolerancias_defectos[defecto] = tol_val
+                    format="%.1f",
+                ),
+                "Crítico (3 sem.)": st.column_config.CheckboxColumn(
+                    "Crítico (3 sem.)",
+                    help="Entra al PPTX y al Radar si algún lote marcó >0% en las últimas 3 semanas.",
+                ),
+            },
+        )
+
+        for _, row in df_reglas_edit.iterrows():
+            tipo_r = str(row["Tipo"])
+            tol_r = float(row["Tolerancia (%)"]) if pd.notna(row["Tolerancia (%)"]) else 0.0
+            crit_r = bool(row["Crítico (3 sem.)"])
+
+            # Ajuste intuitivo si el usuario digita un número en una fila 'Sin tol.'
+            if tipo_r == "Sin tol." and tol_r > 0.0:
+                tipo_r = "Máx. %"
+            elif tipo_r == "Ausencia":
+                tol_r = 0.0
+            elif tipo_r == "Máx. %" and tol_r <= 0.0:
+                tipo_r = "Sin tol."
+
+            reglas_defectos[str(row["Defecto"])] = {
+                "categoria": str(row["Categoría"]),
+                "tipo": tipo_r,
+                "tolerancia": tol_r,
+                "critico": crit_r,
+            }
 
     st.divider()
     if st.button("🚀 Generar Reporte Gerencial", type="primary", use_container_width=True):
@@ -346,7 +454,7 @@ if uploaded_file is not None:
                 lotes_sel,
                 defectos_sel,
                 col_agrupacion,
-                tolerancias_defectos,
+                reglas_defectos,
                 titulo_personalizado,
                 plantilla_hash,
                 modo_seleccion,
@@ -356,11 +464,11 @@ if uploaded_file is not None:
                 evaluar_por_lote_tol,
             )
 
-            cache_store = st.session_state["cache_reportes"]
+            cache_store = st.session_state["cache_reportes_v14"]
             t0 = time.perf_counter()
 
             if cache_key in cache_store:
-                pptx_bytes, num_slides, imagenes_generadas, auditoria_defectos = cache_store[cache_key]
+                pptx_bytes, num_slides, imagenes_generadas, auditoria_defectos, radar_analista = cache_store[cache_key]
                 cache_store.move_to_end(cache_key)
                 duracion = time.perf_counter() - t0
             else:
@@ -370,13 +478,13 @@ if uploaded_file is not None:
                     barra.progress(pct, text=msg)
 
                 try:
-                    pptx_bytes, num_slides, imagenes_generadas, auditoria_defectos = generar_reporte_ppt(
+                    pptx_bytes, num_slides, imagenes_generadas, auditoria_defectos, radar_analista = generar_reporte_ppt(
                         df_plot=df_plot,
                         dfs_extra=dfs_extra_filtrados,
                         variedades_sel=variedades_sel,
                         defectos_sel=defectos_sel,
                         col_agrupacion=col_agrupacion,
-                        tolerancias_defectos=tolerancias_defectos,
+                        reglas_defectos=reglas_defectos,
                         titulo_personalizado=titulo_personalizado,
                         plantilla_source=plantilla_source,
                         columnas_pct=lista_defectos,
@@ -397,6 +505,7 @@ if uploaded_file is not None:
                         num_slides,
                         imagenes_generadas,
                         auditoria_defectos,
+                        radar_analista,
                     )
                     while len(cache_store) > 2:
                         cache_store.popitem(last=False)
@@ -410,13 +519,14 @@ if uploaded_file is not None:
             st.session_state["num_slides"] = num_slides
             st.session_state["imagenes_generadas"] = imagenes_generadas
             st.session_state["auditoria_defectos"] = auditoria_defectos
+            st.session_state["radar_analista"] = radar_analista
             st.session_state["duracion_seg"] = duracion
 
     if st.session_state.get("reporte_generado", False):
         col_ok1, col_ok2 = st.columns([3, 1])
         col_ok1.success(
             f"✅ Reporte generado: **{st.session_state['num_slides']} diapositivas** "
-            f"en **{st.session_state.get('duracion_seg', 0.0):.1f} s**."
+            f"en **{st.session_state.get('duracion_seg', 0.0):.1f} s** *(con secciones automáticas por variedad)*."
         )
         col_ok2.download_button(
             label="📥 Descargar PPTX",
@@ -427,14 +537,42 @@ if uploaded_file is not None:
             use_container_width=True,
         )
 
-        # Bitácora transparente de defectos graficados vs. omitidos por variedad
+        # --- RADAR PRIVADO DEL ANALISTA (SOLO PANTALLA, NO ENTRA AL PPTX) ---
+        radar = st.session_state.get("radar_analista", [])
+        st.divider()
+        n_rojas = sum(1 for r in radar if r["_sev"] == 1)
+        n_naranjas = sum(1 for r in radar if r["_sev"] == 2)
+        n_prev = sum(1 for r in radar if r["_sev"] == 3)
+        n_obs = sum(1 for r in radar if r["_sev"] == 4)
+
+        st.subheader("🎯 Radar del Analista — Alertas por Lote (Privado, no incluido en PPTX)")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("🔴 Reincidentes", n_rojas)
+        m2.metric("🟠 Brotes / Fuera Tol.", n_naranjas)
+        m3.metric("🟡 Preventivas", n_prev)
+        m4.metric("🟢 Controlados (Obs.)", n_obs)
+
+        if radar:
+            cols_visibles = [k for k in radar[0].keys() if not k.startswith("_")]
+            df_radar = pd.DataFrame([{k: r[k] for k in cols_visibles} for r in radar])
+            st.dataframe(df_radar, use_container_width=True, hide_index=True)
+
+            with st.expander("✉️ Texto resumen de alertas listo para copiar al correo", expanded=False):
+                st.code(
+                    _construir_resumen_correo(radar, titulo_personalizado),
+                    language=None,
+                )
+        else:
+            st.info("✅ Sin alertas activas por lote bajo las tolerancias configuradas.")
+
+        # Auditoría de diapositivas generadas vs omitidas
         aud_def = st.session_state.get("auditoria_defectos", [])
         if aud_def:
             n_graf = sum(1 for r in aud_def if "Graficado" in r["Estado"])
             n_omit = sum(1 for r in aud_def if "Omitido" in r["Estado"])
             with st.expander(
-                f"🔍 Auditoría de defectos por variedad ({n_graf} graficados | {n_omit} omitidos)",
-                expanded=(modo_seleccion == "Automático"),
+                f"🔍 Auditoría de diapositivas por variedad ({n_graf} graficadas | {n_omit} omitidas)",
+                expanded=False,
             ):
                 st.dataframe(pd.DataFrame(aud_def), use_container_width=True, hide_index=True)
 
