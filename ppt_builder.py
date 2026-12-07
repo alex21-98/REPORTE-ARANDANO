@@ -1,5 +1,7 @@
 import io
+import uuid
 import pandas as pd
+from lxml import etree
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -18,6 +20,49 @@ COLOR_TEXTO_NEUTRO = RGBColor(100, 116, 139)
 COLOR_ALERTA_ROJO = RGBColor(198, 40, 40)
 COLOR_ALERTA_AMBAR = RGBColor(180, 83, 9)
 COLOR_CONTROL_VERDE = RGBColor(46, 125, 50)
+
+# Namespaces y URI oficiales de PowerPoint para secciones nativas
+P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+SECTION_EXT_URI = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"
+
+
+def inyectar_secciones_ppt(prs, secciones):
+    """
+    Inyecta secciones nativas de PowerPoint (p14:sectionLst) en presentation.xml
+    agrupando los slide_id de cada bloque sin alterar otras extensiones de la plantilla.
+    `secciones`: lista de tuplas (nombre_seccion, [slide_id_1, slide_id_2, ...]).
+    """
+    secciones_validas = [(nombre, ids) for nombre, ids in secciones if ids]
+    if not secciones_validas:
+        return
+
+    prs_el = prs.element
+    ext_lst = prs_el.find(f"{{{P_NS}}}extLst")
+    if ext_lst is None:
+        ext_lst = etree.SubElement(prs_el, f"{{{P_NS}}}extLst")
+
+    # Eliminar lista de secciones previa si la plantilla ya traía una
+    for ext in list(ext_lst.findall(f"{{{P_NS}}}ext")):
+        if ext.get("uri") == SECTION_EXT_URI:
+            ext_lst.remove(ext)
+
+    ext_el = etree.SubElement(ext_lst, f"{{{P_NS}}}ext", uri=SECTION_EXT_URI)
+    section_lst = etree.SubElement(
+        ext_el, f"{{{P14_NS}}}sectionLst", nsmap={"p14": P14_NS}
+    )
+
+    for nombre, slide_ids in secciones_validas:
+        sec_guid = "{" + str(uuid.uuid4()).upper() + "}"
+        sec_el = etree.SubElement(
+            section_lst,
+            f"{{{P14_NS}}}section",
+            name=str(nombre),
+            id=sec_guid,
+        )
+        sld_id_lst = etree.SubElement(sec_el, f"{{{P14_NS}}}sldIdLst")
+        for sid in slide_ids:
+            etree.SubElement(sld_id_lst, f"{{{P14_NS}}}sldId", id=str(sid))
 
 
 def get_layout_by_name(prs, name, default_index=0):
@@ -364,11 +409,18 @@ def generar_reporte_ppt(
     diapositivas_creadas = 0
     imagenes_generadas = []
 
+    # Registrar diapositivas preexistentes en la plantilla (si hubiera)
+    secciones_ppt = []
+    slides_previos = [s.slide_id for s in prs.slides]
+    if slides_previos:
+        secciones_ppt.append(("INICIO", slides_previos))
+
     slide_portada = prs.slides.add_slide(get_layout_by_name(prs, "PORTADA", 0))
     inyectar_titulo(
         slide_portada,
         f"RESUMEN COMPARATIVO - PRINCIPALES DEFECTOS DE MP\nARÁNDANO - {str(titulo_personalizado).upper()}",
     )
+    secciones_ppt.append(("PORTADA", [slide_portada.slide_id]))
     diapositivas_creadas += 1
     paso_actual += 1
     _notificar("Portada generada...")
@@ -390,6 +442,8 @@ def generar_reporte_ppt(
         defectos_aprobados = item_var["defectos_aprobados"]
         lista_graficos_var = item_var["lista_graficos"]
 
+        slides_variedad = []
+
         defectos_para_tabla = (
             defectos_aprobados if modo_seleccion == "Automático" else defectos_pct_sel
         )
@@ -410,6 +464,7 @@ def generar_reporte_ppt(
 
             if top_items:
                 slide_master = prs.slides.add_slide(layout_resumen)
+                slides_variedad.append(slide_master.slide_id)
                 inyectar_titulo(
                     slide_master,
                     f"VARIEDAD: {str(var).upper()} | RESUMEN ({str(ultimo_periodo_data)})",
@@ -760,11 +815,18 @@ def generar_reporte_ppt(
             })
 
             slide_def = prs.slides.add_slide(layout_grafico)
+            slides_variedad.append(slide_def.slide_id)
             inyectar_titulo(slide_def, f"{titulo_plot}\nVARIEDAD: {str(var).upper()}")
             slide_def.shapes.add_picture(
                 io.BytesIO(img_bytes), left=Inches(2.3), top=Inches(1.6), width=Inches(16.5)
             )
             diapositivas_creadas += 1
+
+        if slides_variedad:
+            secciones_ppt.append((str(var).upper(), slides_variedad))
+
+    # Inyectar secciones nativas en el XML antes de guardar
+    inyectar_secciones_ppt(prs, secciones_ppt)
 
     pptx_stream = io.BytesIO()
     prs.save(pptx_stream)
