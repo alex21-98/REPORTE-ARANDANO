@@ -13,12 +13,11 @@ from data_loader import (
     seleccionar_columna_metrica,
 )
 
-# Colores corporativos para semáforo de texto (sin recargar fondos)
 COLOR_TEXTO_OSCURO = RGBColor(15, 23, 42)
 COLOR_TEXTO_NEUTRO = RGBColor(100, 116, 139)
-COLOR_ALERTA_ROJO = RGBColor(198, 40, 40)    # #C62828 — supera tolerancia / empeora
-COLOR_ALERTA_AMBAR = RGBColor(180, 83, 9)    # #B45309 — zona preventiva
-COLOR_CONTROL_VERDE = RGBColor(46, 125, 50)  # #2E7D32 — bajo control / mejora
+COLOR_ALERTA_ROJO = RGBColor(198, 40, 40)
+COLOR_ALERTA_AMBAR = RGBColor(180, 83, 9)
+COLOR_CONTROL_VERDE = RGBColor(46, 125, 50)
 
 
 def get_layout_by_name(prs, name, default_index=0):
@@ -45,7 +44,6 @@ def inyectar_titulo(slide, texto_titulo):
 
 
 def _es_columna_decimal(df_ref, columna):
-    """Determina la escala (0-1 vs 0-100) usando el mismo criterio del gráfico."""
     if df_ref is None or df_ref.empty or columna not in df_ref.columns:
         return False
     max_val = df_ref[columna].max()
@@ -60,7 +58,6 @@ def _a_pct_100(valor, es_decimal):
 
 
 def _color_semaforo(valor_pct, tol, alerta_temprana_pct=80):
-    """Devuelve color de texto según tolerancia, o None si no hay tolerancia."""
     if tol is None or tol <= 0:
         return None
     if valor_pct > tol:
@@ -71,7 +68,6 @@ def _color_semaforo(valor_pct, tol, alerta_temprana_pct=80):
 
 
 def _construir_extras_analisis(defectos_sel, dfs_extra):
-    """Métricas absolutas de laboratorio: siempre protegidas del filtro automático."""
     extras = []
     config_extras = [
         ("FIRMEZA", ["firmeza"], None, dfs_extra.get("firmeza")),
@@ -104,15 +100,10 @@ def _seleccionar_defectos_variedad(
     alerta_temprana_pct=80,
     evaluar_por_lote_tol=True,
 ):
-    """
-    Evalúa qué defectos (%) se grafican para la variedad `var`.
-    Retorna: (lista_defectos_aprobados, filas_auditoria)
-    """
     auditoria = []
     if not defectos_pct_sel:
         return [], auditoria
 
-    # --- MODO MANUAL: conserva 100% el comportamiento clásico ---
     if modo_seleccion == "Manual":
         for defecto in defectos_pct_sel:
             es_dec = _es_columna_decimal(df_plot, defecto)
@@ -132,7 +123,6 @@ def _seleccionar_defectos_variedad(
             })
         return list(defectos_pct_sel), auditoria
 
-    # --- MODO AUTOMÁTICO POR VARIEDAD ---
     obligatorios = []
     candidatos = []
 
@@ -156,14 +146,12 @@ def _seleccionar_defectos_variedad(
             else 0.0
         )
 
-        # Máxima incidencia por lote/fundo en el último periodo
         grp_ult = df_ultimo.groupby(col_agrupacion, dropna=True)[defecto].mean()
         max_lote_ult_pct = _a_pct_100(grp_ult.max(), es_dec) if grp_ult.notna().any() else 0.0
 
         tol = tolerancias_defectos.get(defecto)
         tol_txt = f"{tol:.1f}%" if tol else "-"
 
-        # Prioridad 2 (evaluada antes de descartar por umbral mínimo si hay tolerancia)
         motivo_alerta = None
         if tol is not None and tol > 0:
             umbral_prev = tol * (alerta_temprana_pct / 100.0)
@@ -177,7 +165,6 @@ def _seleccionar_defectos_variedad(
             ):
                 motivo_alerta = f"Alerta preventiva (≥{alerta_temprana_pct}% tol.)"
 
-        # Prioridad 1: Descarte de ruido (0% o bajo umbral mínimo sin alerta)
         if max_hist_pct <= 0.0:
             auditoria.append({
                 "Variedad": str(var),
@@ -212,7 +199,6 @@ def _seleccionar_defectos_variedad(
         else:
             candidatos.append(registro)
 
-    # Ordenar por relevancia real (mayor promedio en último periodo, desempate por máximo histórico)
     obligatorios.sort(key=lambda x: (x["prom_ult_pct"], x["max_hist_pct"]), reverse=True)
     candidatos.sort(key=lambda x: (x["prom_ult_pct"], x["max_hist_pct"]), reverse=True)
 
@@ -296,13 +282,6 @@ def generar_reporte_ppt(
     evaluar_por_lote_tol=True,
     progress_callback=None,
 ):
-    """
-    Construye la presentación corporativa conservando al 100% los layouts,
-    coordenadas, cálculos y narrativa base, integrando:
-    - Filtrado automático/manual de defectos relevantes por variedad.
-    - Tabla resumen enriquecida con tendencia vs. periodo anterior y semáforo limpio.
-    Retorna: (pptx_bytes, diapositivas_creadas, imagenes_estructuradas, auditoria_defectos)
-    """
     try:
         prs = (
             Presentation(io.BytesIO(plantilla_source))
@@ -316,10 +295,9 @@ def generar_reporte_ppt(
     defectos_pct_sel = [d for d in defectos_sel if d in columnas_pct]
     extras_analisis = _construir_extras_analisis(defectos_sel, dfs_extra)
 
-    # Planificación previa por variedad para barra de progreso exacta
     plan_variedades = []
     auditoria_defectos = []
-    total_pasos = 1  # Portada
+    total_pasos = 1
 
     for var in variedades_sel:
         df_var = df_plot[df_plot["Variedad"] == var].copy()
@@ -386,7 +364,6 @@ def generar_reporte_ppt(
     diapositivas_creadas = 0
     imagenes_generadas = []
 
-    # --- PORTADA ---
     slide_portada = prs.slides.add_slide(get_layout_by_name(prs, "PORTADA", 0))
     inyectar_titulo(
         slide_portada,
@@ -413,13 +390,11 @@ def generar_reporte_ppt(
         defectos_aprobados = item_var["defectos_aprobados"]
         lista_graficos_var = item_var["lista_graficos"]
 
-        # --- SLIDE RESUMEN TABULAR ENRIQUECIDA ---
         defectos_para_tabla = (
             defectos_aprobados if modo_seleccion == "Automático" else defectos_pct_sel
         )
         if defectos_para_tabla:
             if modo_seleccion == "Automático":
-                # Mantiene el orden priorizado (alertas primero, luego mayor incidencia)
                 top_items = []
                 for d_col in defectos_para_tabla:
                     if d_col in df_ultimo.columns:
@@ -476,9 +451,12 @@ def generar_reporte_ppt(
                     es_dec = _es_columna_decimal(df_plot, defecto)
                     prom_actual_pct = _a_pct_100(valor_promedio, es_dec)
 
-                    # Variación vs. periodo anterior
                     delta_pp = None
-                    if df_anterior is not None and defecto in df_anterior.columns and df_anterior[defecto].notna().any():
+                    if (
+                        df_anterior is not None
+                        and defecto in df_anterior.columns
+                        and df_anterior[defecto].notna().any()
+                    ):
                         prom_ant_pct = _a_pct_100(df_anterior[defecto].mean(), es_dec)
                         delta_pp = prom_actual_pct - prom_ant_pct
 
@@ -515,7 +493,6 @@ def generar_reporte_ppt(
                         RGBColor(233, 239, 245) if fila_idx % 2 > 0 else RGBColor(210, 222, 239)
                     )
 
-                    # Col 0: Defecto (alineado a la izquierda para lectura rápida)
                     c0 = tabla_shape.cell(fila_idx, 0)
                     c0.text = str(defecto).title()
                     c0.fill.solid()
@@ -527,7 +504,6 @@ def generar_reporte_ppt(
                     p0.font.bold = True
                     p0.font.color.rgb = COLOR_TEXTO_OSCURO
 
-                    # Col 1: Tolerancia
                     c1 = tabla_shape.cell(fila_idx, 1)
                     c1.text = f"{tol_val}%" if tol_val is not None else "-"
                     c1.fill.solid()
@@ -538,7 +514,6 @@ def generar_reporte_ppt(
                     p1.font.size = Pt(19)
                     p1.font.color.rgb = COLOR_TEXTO_OSCURO
 
-                    # Col 2: % Promedio + sublínea de tendencia vs. periodo anterior
                     c2 = tabla_shape.cell(fila_idx, 2)
                     c2.text = ""
                     c2.fill.solid()
@@ -569,7 +544,6 @@ def generar_reporte_ppt(
                             p2_sub.text = f"= 0.0 vs. {periodo_anterior}"
                             p2_sub.font.color.rgb = COLOR_TEXTO_NEUTRO
 
-                    # Col 3: Mayor incidencia del periodo (con semáforo si hay tolerancia)
                     c3 = tabla_shape.cell(fila_idx, 3)
                     c3.text = texto_incidencia_sem
                     c3.fill.solid()
@@ -581,7 +555,6 @@ def generar_reporte_ppt(
                     p3.font.bold = True
                     p3.font.color.rgb = color_inc if color_inc else COLOR_TEXTO_OSCURO
 
-                    # Col 4: Mayor promedio acumulado
                     c4 = tabla_shape.cell(fila_idx, 4)
                     c4.text = texto_acumulado_hist
                     c4.fill.solid()
@@ -595,7 +568,6 @@ def generar_reporte_ppt(
 
                     fila_idx += 1
 
-                # Texto ejecutivo lateral enriquecido
                 txbox = slide_master.shapes.add_textbox(Cm(30.0), Cm(7.0), Cm(20.6), Cm(14.11))
                 tf = txbox.text_frame
                 tf.word_wrap = True
@@ -646,7 +618,6 @@ def generar_reporte_ppt(
                     if color:
                         run.font.color.rgb = color
 
-                # Línea ejecutiva adicional: tendencia vs. periodo anterior y dispersión
                 segmentos_extra = []
                 d_pp = top1_info["delta_pp"]
                 if d_pp is not None and periodo_anterior is not None:
@@ -658,4 +629,149 @@ def generar_reporte_ppt(
                     elif d_pp < -0.05:
                         segmentos_extra.extend([
                             (f"Respecto a {periodo_anterior}, bajó ", False, None),
-                            (f"{d_pp:.1f} pp", True, COLOR_CONTROL_VER
+                            (f"{d_pp:.1f} pp", True, COLOR_CONTROL_VERDE),
+                        ])
+                    else:
+                        segmentos_extra.append(
+                            (f"Respecto a {periodo_anterior}, se mantuvo estable", False, None)
+                        )
+
+                if top1_tol > 0 and top1_info["n_tot"] > 0:
+                    prefijo = ", registrando " if segmentos_extra else "En el periodo actual se registran "
+                    if top1_info["n_exc"] > 0:
+                        segmentos_extra.extend([
+                            (prefijo, False, None),
+                            (
+                                f"{top1_info['n_exc']} de {top1_info['n_tot']} {etiqueta_entidad_plural}",
+                                True,
+                                COLOR_ALERTA_ROJO,
+                            ),
+                            (" por encima de la tolerancia.", False, None),
+                        ])
+                    else:
+                        segmentos_extra.extend([
+                            (prefijo, False, None),
+                            (
+                                f"todos los {etiqueta_entidad_plural} ({top1_info['n_tot']}) dentro de tolerancia.",
+                                True,
+                                COLOR_CONTROL_VERDE,
+                            ),
+                        ])
+                elif segmentos_extra:
+                    segmentos_extra.append((".", False, None))
+
+                if segmentos_extra:
+                    p_sep = tf.add_paragraph()
+                    p_sep.text = ""
+                    p_sep.font.size = Pt(10)
+
+                    p_extra = tf.add_paragraph()
+                    p_extra.font.size = Pt(21)
+                    p_extra.line_spacing = Pt(28)
+                    for txt, bold, color in segmentos_extra:
+                        run = p_extra.add_run()
+                        run.text = txt
+                        if bold:
+                            run.font.bold = True
+                        if color:
+                            run.font.color.rgb = color
+
+                diapositivas_creadas += 1
+
+        paso_actual += 1
+        _notificar(f"Resumen generado: {var}...")
+
+        for tipo, columna, df_origen, nombre_slide_personalizado in lista_graficos_var:
+            titulo_plot = nombre_slide_personalizado if nombre_slide_personalizado else str(columna).upper()
+            paso_actual += 1
+            _notificar(f"Generando gráfico: {var} — {titulo_plot}...")
+
+            df_target = df_origen[df_origen["Variedad"] == var].copy()
+            if df_target.empty:
+                continue
+
+            if df_origen is not df_plot:
+                df_target = filtrar_por_lotes_oficiales(df_target, df_plot, var)
+                df_target = df_target[df_target["Fundo"].isin(fundos_oficiales)]
+                if col_agrupacion == "Etiqueta_Lote":
+                    df_target["Etiqueta_Lote"] = df_target["Fundo"] + " - " + df_target["Lote"]
+                    df_target = df_target[df_target["Etiqueta_Lote"].isin(lotes_oficiales)]
+
+            if df_target.empty or columna not in df_target.columns:
+                continue
+
+            data_agrupada = (
+                df_target.groupby([col_agrupacion, "Periodo"], dropna=False)[columna]
+                .mean()
+                .reset_index()
+            )
+            orden_map = df_target.groupby("Periodo")["Orden_Periodo"].min().to_dict()
+            data_agrupada["Orden_Periodo"] = data_agrupada["Periodo"].map(orden_map)
+            data_agrupada = data_agrupada.dropna(
+                subset=[col_agrupacion, "Periodo", "Orden_Periodo"]
+            ).sort_values("Orden_Periodo")
+
+            if data_agrupada.empty:
+                continue
+
+            data_agrupada["Periodo"] = data_agrupada["Periodo"].astype(str)
+            periodos_ordenados = data_agrupada["Periodo"].unique().tolist()
+            entidades_presentes = data_agrupada[col_agrupacion].dropna().unique().tolist()
+            if not entidades_presentes:
+                continue
+
+            pivot_df = (
+                data_agrupada.pivot_table(
+                    index="Periodo", columns=col_agrupacion, values=columna, aggfunc="mean"
+                )
+                .reindex(index=periodos_ordenados, columns=entidades_presentes)
+            )
+
+            es_porcentaje = (
+                (tipo == "DEFECTO")
+                or (nombre_slide_personalizado in ["SEMIBLANDO", "ACIDEZ"])
+                or ("%" in str(columna))
+            )
+            max_val = data_agrupada[columna].max()
+            es_escala_decimal = bool(pd.notna(max_val) and max_val < 1.0) if es_porcentaje else False
+            tol_valor_pct = tolerancias_defectos.get(columna) if tipo == "DEFECTO" else None
+
+            img_bytes = renderizar_grafico_bytes(
+                pivot_df=pivot_df,
+                periodos_ordenados=periodos_ordenados,
+                entidades_presentes=entidades_presentes,
+                columna=columna,
+                titulo_plot=titulo_plot,
+                variedad=var,
+                es_porcentaje=es_porcentaje,
+                es_escala_decimal=es_escala_decimal,
+                tol_valor_pct=tol_valor_pct,
+                dpi=dpi,
+                freq=freq,
+            )
+
+            if img_bytes is None:
+                continue
+
+            imagenes_generadas.append({
+                "variedad": str(var),
+                "titulo": titulo_plot,
+                "bytes": img_bytes,
+            })
+
+            slide_def = prs.slides.add_slide(layout_grafico)
+            inyectar_titulo(slide_def, f"{titulo_plot}\nVARIEDAD: {str(var).upper()}")
+            slide_def.shapes.add_picture(
+                io.BytesIO(img_bytes), left=Inches(2.3), top=Inches(1.6), width=Inches(16.5)
+            )
+            diapositivas_creadas += 1
+
+    pptx_stream = io.BytesIO()
+    prs.save(pptx_stream)
+    pptx_bytes = pptx_stream.getvalue()
+    pptx_stream.close()
+
+    if progress_callback:
+        progress_callback(1.0, "Reporte completado.")
+
+    return pptx_bytes, diapositivas_creadas, imagenes_generadas, auditoria_defectos
