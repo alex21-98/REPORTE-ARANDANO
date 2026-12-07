@@ -1,5 +1,7 @@
 import colorsys
 import math
+import re
+import unicodedata
 
 # ==========================================
 # PLANTILLA Y RENDIMIENTO
@@ -116,42 +118,250 @@ CONFIG_PERIODICIDAD = {
 }
 
 # ==========================================
+# CATÁLOGO DE DEFECTOS Y TOLERANCIAS PRECARGADAS (EDITABLES)
+# ==========================================
+PRIORIDAD_CATEGORIA = {
+    "Inocuidad": 1,
+    "Condición": 2,
+    "Plagas":    3,
+    "Calidad":   4,
+    "Otros":     5,
+}
+
+CATALOGO_DEFECTOS_ARANDANO = [
+    # --- INOCUIDAD ---
+    {
+        "categoria": "Inocuidad",
+        "keywords": ["hongo", "moho", "botrytis"],
+        "tipo": "Ausencia",
+        "tolerancia": 0.0,
+        "critico": True,
+    },
+    {
+        "categoria": "Inocuidad",
+        "keywords": ["material extrano", "materia extrana", "cuerpo extrano", "extrano"],
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Inocuidad",
+        "keywords": ["excreta", "heces", "guano"],
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    },
+    # --- CONDICIÓN ---
+    {
+        "categoria": "Condición",
+        "keywords": ["pudricion", "podrid"],
+        "tipo": "Ausencia",
+        "tolerancia": 0.0,
+        "critico": True,
+    },
+    {
+        "categoria": "Condición",
+        "keywords": ["exudacion", "jugo", "mojad"],
+        "tipo": "Máx. %",
+        "tolerancia": 1.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Condición",
+        "keywords": ["partid", "rajad", "grieta"],
+        "tipo": "Máx. %",
+        "tolerancia": 1.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Condición",
+        "keywords": ["deshidratad", "arrugad"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Condición",
+        "keywords": ["sobremadur"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Condición",
+        "keywords": ["machucon", "machucad"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Condición",
+        "keywords": ["piel abierta", "desgarro", "rasgad"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Condición",
+        "keywords": ["blando", "blanda", "blandos", "blandas"],
+        "excluir_si": ["semiblando"],
+        "tipo": "Máx. %",
+        "tolerancia": 3.0,
+        "critico": False,
+    },
+    # --- DAÑO POR PLAGAS ---
+    {
+        "categoria": "Plagas",
+        "keywords": ["picad", "picadura"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Plagas",
+        "keywords": ["thrip", "trip"],
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Plagas",
+        "keywords": ["queresa", "escama"],
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    },
+    # --- CALIDAD ---
+    {
+        "categoria": "Calidad",
+        "keywords": ["telarana", "arana"],
+        "tipo": "Ausencia",
+        "tolerancia": 0.0,
+        "critico": True,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["fuera de calibre", "bajo calibre", "calibre menor", "calibre"],
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["inmadur", "rojiz", "fruta roja", "fruto rojo"],
+        "tipo": "Máx. %",
+        "tolerancia": 7.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["cicatriz", "cicatrices", "russet", "rozamiento", "roce"],
+        "tipo": "Máx. %",
+        "tolerancia": 5.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["deforme", "deformac"],
+        "tipo": "Máx. %",
+        "tolerancia": 5.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["restos florales", "resto floral", "floral"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["pruina", "bloom", "sin cera"],
+        "tipo": "Máx. %",
+        "tolerancia": 5.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["pedunculo", "pedicelo"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["mecanico", "mecanica", "golpe"],
+        "tipo": "Máx. %",
+        "tolerancia": 5.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Calidad",
+        "keywords": ["tierra", "polvo"],
+        "tipo": "Máx. %",
+        "tolerancia": 2.0,
+        "critico": False,
+    },
+    # --- OTROS ---
+    {
+        "categoria": "Otros",
+        "keywords": ["polen"],
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    },
+    {
+        "categoria": "Otros",
+        "keywords": ["halo rosa", "halo"],
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    },
+]
+
+
+def _limpiar_clave_texto(texto):
+    s = "".join(
+        c for c in unicodedata.normalize("NFKD", str(texto)) if not unicodedata.combining(c)
+    )
+    return re.sub(r"\s+", " ", s.replace("\xa0", " ")).strip().lower()
+
+
+def obtener_regla_defecto(nombre_columna):
+    """Devuelve la configuración precargada para una columna de defecto del Excel."""
+    norm = _limpiar_clave_texto(nombre_columna)
+    for item in CATALOGO_DEFECTOS_ARANDANO:
+        excluir = item.get("excluir_si", [])
+        if any(ex in norm for ex in excluir):
+            continue
+        if any(kw in norm for kw in item["keywords"]):
+            return {
+                "categoria": item["categoria"],
+                "tipo": item["tipo"],
+                "tolerancia": float(item["tolerancia"]),
+                "critico": bool(item["critico"]),
+            }
+    return {
+        "categoria": "Otros",
+        "tipo": "Sin tol.",
+        "tolerancia": 0.0,
+        "critico": False,
+    }
+
+
+# ==========================================
 # PALETA CORPORATIVA (30 CURADOS + GENERADOR INFINITO)
 # Exclusión estricta de la franja roja (Hue 335°-25°)
 # ==========================================
-COLOR_TOLERANCIA = "#C62828"  # Rojo Alerta exclusivo para línea de tolerancia
+COLOR_TOLERANCIA = "#C62828"
 
 PALETA_CORPORATIVA_BASE = [
-    "#1565C0",  # 1.  Azul Marino Corporativo
-    "#2E7D32",  # 2.  Verde Bosque
-    "#C77700",  # 3.  Ocre Dorado Oscuro
-    "#6A1B9A",  # 4.  Púrpura Profundo
-    "#00796B",  # 5.  Teal Corporativo
-    "#37474F",  # 6.  Grafito Azulado
-    "#283593",  # 7.  Índigo Oscuro
-    "#558B2F",  # 8.  Verde Oliva Oscuro
-    "#00838F",  # 9.  Cian Petróleo
-    "#6D4C1D",  # 10. Bronce Café
-    "#4527A0",  # 11. Violeta Profundo
-    "#0277BD",  # 12. Azul Acero
-    "#827717",  # 13. Oliva Dorado
-    "#4A148C",  # 14. Ciruela Oscuro
-    "#1B5E20",  # 15. Verde Pino
-    "#9A5B13",  # 16. Ámbar Tostado
-    "#0D47A1",  # 17. Azul Real Oscuro
-    "#004D40",  # 18. Verde Abismo
-    "#7B1FA2",  # 19. Amatista
-    "#546E7A",  # 20. Gris Acero
-    "#33691E",  # 21. Verde Musgo
-    "#1E88E5",  # 22. Azul Cielo Corporativo
-    "#8E24AA",  # 23. Orquídea Oscuro
-    "#5D5C1A",  # 24. Caqui Oscuro
-    "#006064",  # 25. Azul Verdoso Profundo
-    "#3949AB",  # 26. Azul Cobalto
-    "#795524",  # 27. Nogal
-    "#512DA8",  # 28. Índigo Violeta
-    "#266150",  # 29. Verde Esmeralda Apagado
-    "#5B2C6F",  # 30. Berenjena Corporativo
+    "#1565C0", "#2E7D32", "#C77700", "#6A1B9A", "#00796B",
+    "#37474F", "#283593", "#558B2F", "#00838F", "#6D4C1D",
+    "#4527A0", "#0277BD", "#827717", "#4A148C", "#1B5E20",
+    "#9A5B13", "#0D47A1", "#004D40", "#7B1FA2", "#546E7A",
+    "#33691E", "#1E88E5", "#8E24AA", "#5D5C1A", "#006064",
+    "#3949AB", "#795524", "#512DA8", "#266150", "#5B2C6F",
 ]
 
 
@@ -167,20 +377,12 @@ def _distancia_rgb(c1, c2):
 
 
 def obtener_paleta_corporativa(cantidad):
-    """
-    Devuelve una lista de `cantidad` colores hexadecimales corporativos únicos.
-    - Hasta 30 series usa la paleta maestra curada de alto contraste.
-    - Para 31+ series genera tonos sobrios adicionales mediante ángulo dorado
-      fuera de la banda roja (Hue 335°-25°), validando unicidad y distancia
-      frente a todos los colores previos y al color exclusivo de tolerancia.
-    """
     if cantidad <= len(PALETA_CORPORATIVA_BASE):
         return PALETA_CORPORATIVA_BASE[:cantidad]
 
     paleta = list(PALETA_CORPORATIVA_BASE)
     usados = set(paleta)
 
-    # Banda segura: Hue en [30°, 325°] -> amplitud 295° (nunca toca rojo/coral/fucsia)
     hue_min, hue_span = 30.0, 295.0
     angulo_dorado = 137.50776405003785
     niveles_luz = [0.27, 0.35, 0.42, 0.22, 0.31, 0.39]
@@ -202,7 +404,6 @@ def obtener_paleta_corporativa(cantidad):
         if hex_code in usados:
             continue
 
-        # Distancia obligatoria contra el rojo de tolerancia
         if _distancia_rgb(hex_code, COLOR_TOLERANCIA) < 95.0:
             continue
 
@@ -216,7 +417,6 @@ def obtener_paleta_corporativa(cantidad):
                 dist_min_pares -= 4.0
                 intentos_sin_exito = 0
             elif intentos_sin_exito > 300:
-                # Garantía de terminación sin repetir jamás un hex
                 paleta.append(hex_code)
                 usados.add(hex_code)
                 intentos_sin_exito = 0
