@@ -49,7 +49,7 @@ def calcular_ylim(valores, tol_plot=None, es_porcentaje=False, num_series=1):
 def configurar_eje_y_sutil(ax, es_porcentaje):
     ax.get_yaxis().set_visible(True)
     ax.yaxis.set_major_locator(mtick.MaxNLocator(nbins=5, prune="lower"))
-    ax.tick_params(axis="y", labelsize=10, colors="#9E9E9E", length=0, pad=5)
+    ax.tick_params(axis="y", labelsize=12, colors="#546E7A", length=0, pad=6)
 
     if es_porcentaje:
         ax.yaxis.set_major_formatter(mtick.PercentFormatter(xmax=100, decimals=1))
@@ -104,24 +104,24 @@ def calcular_tamano_fuente(
     """
     # Criterio 1: base por cantidad de periodos
     if num_periodos <= 6:
-        fs_base = 14.5
+        fs_base = 16
     elif num_periodos <= 10:
-        fs_base = 13.2
+        fs_base = 14.8
     elif num_periodos <= 14:
-        fs_base = 11.8
+        fs_base = 13.4
     elif num_periodos <= 18:
-        fs_base = 10.5
+        fs_base = 12
     else:
-        fs_base = max(8.8, 10.5 - (num_periodos - 18) * 0.25)
+        fs_base = max(10.2, 12 - (num_periodos - 18) * 0.22)
 
     # Criterios 2 y 3: densidad efectiva ponderada (concurrencia real + total lotes)
     densidad_series = 0.35 * num_entidades + 0.65 * max_concurrencia
-    pen_series = max(0.0, (densidad_series - 4.0) * 0.28)
-    pen_series = min(pen_series, 3.2)
+    pen_series = max(0.0, (densidad_series - 4.0) * 0.24)
+    pen_series = min(pen_series, 2.6)
 
     # Criterio 4: congestión vertical local
-    pen_cluster = max(0.0, (max_cluster_vertical - 3) * 0.42)
-    pen_cluster = min(pen_cluster, 2.2)
+    pen_cluster = max(0.0, (max_cluster_vertical - 3) * 0.35)
+    pen_cluster = min(pen_cluster, 1.8)
 
     fs = fs_base - pen_series - pen_cluster
 
@@ -129,11 +129,11 @@ def calcular_tamano_fuente(
     ancho_col_in = ancho_ejes_in / max(num_periodos, 1)
     factor_ancho_char = (max_len_texto * 0.60 + 1.15) / 72.0
     if factor_ancho_char > 0:
-        # La etiqueta ocupa como máximo 86% del ancho de su periodo para no tocar vecinos
-        fs_max_horizontal = (ancho_col_in * 0.86) / factor_ancho_char
+        # La etiqueta ocupa como máximo 90% del ancho de su periodo para no tocar vecinos
+        fs_max_horizontal = (ancho_col_in * 0.90) / factor_ancho_char
         fs = min(fs, fs_max_horizontal)
 
-    return round(max(8.5, min(14.5, fs)), 1)
+    return round(max(10, min(16, fs)), 1)
 
 
 def _separar_1d(y_vals, min_sep, piso):
@@ -447,7 +447,7 @@ def renderizar_grafico_bytes(
                 alpha=0.94,
                 edgecolor="#FFFFFF",
                 linewidth=0.6,
-                boxstyle="round,pad=0.22",
+                boxstyle="round,pad=0.18",
             ),
             arrowprops=arrow_cfg,
         )
